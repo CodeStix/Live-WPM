@@ -33,6 +33,15 @@ namespace LiveWPM
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern IntPtr GetModuleHandle(string lpModuleName);
 
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int vKey);
+
+        /// <summary>Whether the given key is physically held down right now.</summary>
+        public static bool IsKeyDown(Keys key)
+        {
+            return (GetAsyncKeyState((int)key) & 0x8000) != 0;
+        }
+
         public static void EnableHook()
         {
             hookCall = new LowLevelKeyboardProc(HookCallback);

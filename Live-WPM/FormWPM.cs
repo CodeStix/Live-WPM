@@ -27,18 +27,28 @@ namespace LiveWPM
         // Averaging periods offered in the context menu, in seconds.
         private static readonly int[] AVERAGING_PERIODS = new int[] { 5, 30, 60, 5 * 60, 30 * 60 };
 
-        // Keys that remove a character: they subtract from the count so that
-        // text that is typed and then deleted does not inflate the WPM.
-        public static readonly Keys[] CORRECTION_KEYS = new Keys[] { Keys.Back, Keys.Delete };
+        // Average length of a word, used for the WPM definition and to estimate
+        // how much a word-delete removes when the typed text is unknown.
+        public const int AVERAGE_WORD_LENGTH = 5;
+        private const int MAX_TYPED_BUFFER = 256;
+
+        // Whether each recently typed character was whitespace (true) or not (false).
+        // Only this flag is kept, never the character itself. It lets Ctrl+Backspace
+        // subtract the length of the word that was actually deleted.
+        private readonly List<bool> typedBuffer = new List<bool>();
+
+        // Keys that move the caret: what Ctrl+Backspace would delete is no longer known.
+        public static readonly Keys[] CURSOR_KEYS = new Keys[] {
+            Keys.Escape, Keys.Tab, Keys.Home, Keys.End, Keys.PageUp, Keys.PageDown,
+            Keys.Left, Keys.Right, Keys.Up, Keys.Down
+        };
 
         // Keys that do not produce text and are therefore not counted.
         public static readonly Keys[] IGNORED_KEYS = new Keys[] {
             Keys.ShiftKey, Keys.LShiftKey, Keys.RShiftKey,
-            Keys.Shift, Keys.Alt, Keys.Control, Keys.ControlKey, Keys.RControlKey, Keys.LControlKey, 
+            Keys.Shift, Keys.Alt, Keys.Control, Keys.ControlKey, Keys.RControlKey, Keys.LControlKey,
             Keys.CapsLock, Keys.LWin, Keys.RWin, Keys.Menu, Keys.LMenu, Keys.RMenu,
-            Keys.Escape, Keys.Tab, Keys.Insert, Keys.Home, Keys.End, Keys.PageUp, Keys.PageDown,
-            Keys.Left, Keys.Right, Keys.Up, Keys.Down, Keys.NumLock, Keys.Scroll, Keys.PrintScreen,
-            Keys.Pause, Keys.Apps
+            Keys.Insert, Keys.NumLock, Keys.Scroll, Keys.PrintScreen, Keys.Pause, Keys.Apps
         };
 
         public FormWPM()
@@ -115,14 +125,71 @@ namespace LiveWPM
             WindowsKeyboardHook.OnGlobalKey += WindowsKeyboardHook_OnGlobalKey;
         }
 
-        private void WindowsKeyboardHook_OnGlobalKey(Keys obj)
+        private void WindowsKeyboardHook_OnGlobalKey(Keys key)
         {
-            if (IGNORED_KEYS.Contains(obj))
+            if (CURSOR_KEYS.Contains(key))
+            {
+                typedBuffer.Clear();
                 return;
-            if (CORRECTION_KEYS.Contains(obj))
-                currentKeyPresses--;
+            }
+            if (IGNORED_KEYS.Contains(key))
+                return;
+
+            // Ctrl+<key> is a shortcut, not typing. Alt as well means AltGr (e.g. @ or €), which is typing.
+            bool shortcut = WindowsKeyboardHook.IsKeyDown(Keys.ControlKey) && !WindowsKeyboardHook.IsKeyDown(Keys.Menu);
+
+            if (key == Keys.Back)
+            {
+                currentKeyPresses -= shortcut ? DeleteWordBackwards() : DeleteCharBackwards();
+            }
+            else if (key == Keys.Delete)
+            {
+                // Deletes ahead of the caret, so the typed buffer behind it is unaffected.
+                currentKeyPresses -= shortcut ? AVERAGE_WORD_LENGTH : 1;
+            }
+            else if (shortcut)
+            {
+                // Ctrl+V, Ctrl+Z, ... may change the text in unknown ways.
+                typedBuffer.Clear();
+            }
             else
+            {
                 currentKeyPresses++;
+                typedBuffer.Add(key == Keys.Space || key == Keys.Enter);
+                if (typedBuffer.Count > MAX_TYPED_BUFFER)
+                    typedBuffer.RemoveAt(0);
+            }
+        }
+
+        /// <summary>Returns how many characters a Backspace removes.</summary>
+        private int DeleteCharBackwards()
+        {
+            if (typedBuffer.Count > 0)
+                typedBuffer.RemoveAt(typedBuffer.Count - 1);
+            return 1;
+        }
+
+        /// <summary>
+        /// Returns how many characters Ctrl+Backspace removes: any whitespace before the caret
+        /// plus the word before it. Falls back to an average word if nothing is known.
+        /// </summary>
+        private int DeleteWordBackwards()
+        {
+            if (typedBuffer.Count == 0)
+                return AVERAGE_WORD_LENGTH;
+
+            int removed = 0;
+            while (typedBuffer.Count > 0 && typedBuffer[typedBuffer.Count - 1])
+            {
+                typedBuffer.RemoveAt(typedBuffer.Count - 1);
+                removed++;
+            }
+            while (typedBuffer.Count > 0 && !typedBuffer[typedBuffer.Count - 1])
+            {
+                typedBuffer.RemoveAt(typedBuffer.Count - 1);
+                removed++;
+            }
+            return removed;
         }
 
         private void ShiftHistory(int lastValue)
