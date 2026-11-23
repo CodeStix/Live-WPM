@@ -7,7 +7,6 @@ using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows.Forms;
-using System.Windows.Input;
 
 namespace LiveWPM
 {
@@ -17,6 +16,10 @@ namespace LiveWPM
         private int currentKeyPresses = 0;
         private int elapsedSeconds = 0;
         private Point dragStart;
+        private int averagingSeconds = MOVING_AVERAGE;
+        private bool settingsReady = false;
+        private AppSettings settings;
+        private ToolStripMenuItem moveToolStripMenuItem;
         private bool showSuffix = true;
         private bool enableSmoothing = true;
         private float lerpingWPM = 0f;
@@ -54,12 +57,72 @@ namespace LiveWPM
         public FormWPM()
         {
             InitializeComponent();
+            settings = AppSettings.Load();
+            showSuffix = settings.ShowSuffix;
+            enableSmoothing = settings.EnableSmoothing;
+            if (AVERAGING_PERIODS.Contains(settings.AveragingSeconds))
+                averagingSeconds = settings.AveragingSeconds;
+            RestoreLocation();
+
             FormClosing += FormWPM_FormClosing;
             showWPMSuffixToolStripMenuItem.Checked = showSuffix;
             enableSmoothingToolStripMenuItem.Checked = enableSmoothing;
             InitializeAveragingMenu();
+            InitializeMoveMenu();
             labelWPM.MouseDown += labelWPM_MouseDown;
             labelWPM.MouseMove += labelWPM_MouseMove;
+            labelWPM.MouseUp += labelWPM_MouseUp;
+            settingsReady = true;
+        }
+
+        /// <summary>Uses the saved position, unless that spot is no longer on any screen.</summary>
+        private void RestoreLocation()
+        {
+            if (!settings.Location.HasValue)
+                return;
+            var area = new Rectangle(settings.Location.Value, Size);
+            if (Screen.AllScreens.Any(screen => screen.Bounds.IntersectsWith(area)))
+                Location = settings.Location.Value;
+        }
+
+        private void SaveSettings()
+        {
+            if (!settingsReady)
+                return;
+            settings.Location = Location;
+            settings.AveragingSeconds = averagingSeconds;
+            settings.ShowSuffix = showSuffix;
+            settings.EnableSmoothing = enableSmoothing;
+            settings.Save();
+        }
+
+        private void InitializeMoveMenu()
+        {
+            moveToolStripMenuItem = new ToolStripMenuItem("Move overlay") { CheckOnClick = true };
+            moveToolStripMenuItem.CheckedChanged += moveToolStripMenuItem_CheckedChanged;
+
+            // Menu order: appearance and behaviour first, Exit last.
+            var averaging = contextMenuStrip1.Items[contextMenuStrip1.Items.Count - 1];
+            contextMenuStrip1.Items.Clear();
+            contextMenuStrip1.Items.AddRange(new ToolStripItem[] {
+                moveToolStripMenuItem,
+                averaging,
+                showWPMSuffixToolStripMenuItem,
+                enableSmoothingToolStripMenuItem,
+                toolStripSeparator1,
+                exitToolStripMenuItem
+            });
+        }
+
+        // While moving, the whole box is drawn and grabbable. Otherwise only the
+        // yellow text is solid and everything else is click-through.
+        private void moveToolStripMenuItem_CheckedChanged(object sender, EventArgs e)
+        {
+            bool moving = moveToolStripMenuItem.Checked;
+            labelWPM.BackColor = moving ? Color.FromArgb(64, 64, 64) : Color.Black;
+            labelWPM.Cursor = moving ? Cursors.SizeAll : Cursors.Default;
+            if (!moving)
+                SaveSettings();
         }
 
         private static string FormatPeriod(int seconds)
@@ -73,7 +136,7 @@ namespace LiveWPM
             var parent = new ToolStripMenuItem("Averaging period");
             foreach (int seconds in AVERAGING_PERIODS)
             {
-                var item = new ToolStripMenuItem(FormatPeriod(seconds)) { Tag = seconds, Checked = seconds == MOVING_AVERAGE };
+                var item = new ToolStripMenuItem(FormatPeriod(seconds)) { Tag = seconds, Checked = seconds == averagingSeconds };
                 item.Click += averagingPeriodItem_Click;
                 parent.DropDownItems.Add(item);
             }
@@ -91,11 +154,13 @@ namespace LiveWPM
         /// <summary>Resizes the history window, keeping the most recent seconds.</summary>
         private void SetAveragingPeriod(int seconds)
         {
+            averagingSeconds = seconds;
             var resized = new int[seconds];
             int keep = Math.Min(seconds, history.Length);
             Array.Copy(history, history.Length - keep, resized, seconds - keep, keep);
             history = resized;
             currentWPM = CalculateWPM();
+            SaveSettings();
         }
 
         // The overlay is a small transparent window: drag the text to move it (also across monitors).
@@ -114,14 +179,21 @@ namespace LiveWPM
             dragStart = now;
         }
 
+        private void labelWPM_MouseUp(object sender, System.Windows.Forms.MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+                SaveSettings();
+        }
+
         private void FormWPM_FormClosing(object sender, FormClosingEventArgs e)
         {
+            SaveSettings();
             WindowsKeyboardHook.OnGlobalKey -= WindowsKeyboardHook_OnGlobalKey;
         }
 
         private void FormWPM_Load(object sender, EventArgs e)
         {
-            history = new int[MOVING_AVERAGE];
+            history = new int[averagingSeconds];
             WindowsKeyboardHook.OnGlobalKey += WindowsKeyboardHook_OnGlobalKey;
         }
 
@@ -232,6 +304,7 @@ namespace LiveWPM
         private void showWPMSuffixToolStripMenuItem_CheckedChanged(object sender, EventArgs e)
         {
             showSuffix = showWPMSuffixToolStripMenuItem.Checked;
+            SaveSettings();
         }
 
         private float Lerp(float a, float b, float t)
@@ -256,6 +329,7 @@ namespace LiveWPM
         private void enableSmoothingToolStripMenuItem_Click(object sender, EventArgs e)
         {
             enableSmoothing = enableSmoothingToolStripMenuItem.Checked;
+            SaveSettings();
         }
     }
 }
