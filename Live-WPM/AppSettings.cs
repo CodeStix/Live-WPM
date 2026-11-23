@@ -16,6 +16,9 @@ namespace LiveWPM
         public int AveragingSeconds = FormWPM.MOVING_AVERAGE;
         public bool ShowSuffix = true;
         public bool EnableSmoothing = true;
+        public int ThemeIndex = 0;
+        public int SizeIndex = FormWPM.DEFAULT_SIZE_INDEX;
+        public bool CountWords = false;
 
         private static string FilePath
         {
@@ -25,6 +28,11 @@ namespace LiveWPM
                     Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
                     "Live-WPM", "settings.ini");
             }
+        }
+
+        private static bool TryInt(string value, out int number)
+        {
+            return int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out number);
         }
 
         public static AppSettings Load()
@@ -50,22 +58,28 @@ namespace LiveWPM
                     switch (key)
                     {
                         case "x":
-                            hasX = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out x);
+                            hasX = TryInt(value, out x);
                             break;
                         case "y":
-                            hasY = int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out y);
+                            hasY = TryInt(value, out y);
                             break;
                         case "averagingseconds":
-                            if (int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out number))
-                                settings.AveragingSeconds = number;
+                            if (TryInt(value, out number)) settings.AveragingSeconds = number;
+                            break;
+                        case "theme":
+                            if (TryInt(value, out number)) settings.ThemeIndex = number;
+                            break;
+                        case "size":
+                            if (TryInt(value, out number)) settings.SizeIndex = number;
                             break;
                         case "showsuffix":
-                            if (bool.TryParse(value, out flag))
-                                settings.ShowSuffix = flag;
+                            if (bool.TryParse(value, out flag)) settings.ShowSuffix = flag;
                             break;
                         case "enablesmoothing":
-                            if (bool.TryParse(value, out flag))
-                                settings.EnableSmoothing = flag;
+                            if (bool.TryParse(value, out flag)) settings.EnableSmoothing = flag;
+                            break;
+                        case "countwords":
+                            if (bool.TryParse(value, out flag)) settings.CountWords = flag;
                             break;
                     }
                 }
@@ -91,6 +105,9 @@ namespace LiveWPM
                     lines.Add("y=" + Location.Value.Y.ToString(CultureInfo.InvariantCulture));
                 }
                 lines.Add("averagingSeconds=" + AveragingSeconds.ToString(CultureInfo.InvariantCulture));
+                lines.Add("theme=" + ThemeIndex.ToString(CultureInfo.InvariantCulture));
+                lines.Add("size=" + SizeIndex.ToString(CultureInfo.InvariantCulture));
+                lines.Add("countWords=" + CountWords);
                 lines.Add("showSuffix=" + ShowSuffix);
                 lines.Add("enableSmoothing=" + EnableSmoothing);
                 File.WriteAllLines(FilePath, lines);

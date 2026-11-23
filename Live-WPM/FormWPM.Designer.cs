@@ -29,7 +29,7 @@
         private void InitializeComponent()
         {
             this.components = new System.ComponentModel.Container();
-            this.labelWPM = new System.Windows.Forms.Label();
+            this.labelWPM = new OverlayLabel();
             this.contextMenuStrip1 = new System.Windows.Forms.ContextMenuStrip(this.components);
             this.exitToolStripMenuItem = new System.Windows.Forms.ToolStripMenuItem();
             this.toolStripSeparator1 = new System.Windows.Forms.ToolStripSeparator();
@@ -125,7 +125,7 @@
 
         #endregion
 
-        private System.Windows.Forms.Label labelWPM;
+        private OverlayLabel labelWPM;
         private System.Windows.Forms.Timer updateTimer;
         private System.Windows.Forms.ContextMenuStrip contextMenuStrip1;
         private System.Windows.Forms.ToolStripMenuItem exitToolStripMenuItem;

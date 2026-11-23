@@ -1,58 +1,41 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.ComponentModel;
-using System.Data;
 using System.Drawing;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace LiveWPM
 {
     public partial class FormWPM : Form
     {
-        private int[] history;
-        private int currentKeyPresses = 0;
-        private int elapsedSeconds = 0;
-        private Point dragStart;
-        private int averagingSeconds = MOVING_AVERAGE;
-        private bool settingsReady = false;
-        private AppSettings settings;
-        private ToolStripMenuItem moveToolStripMenuItem;
-        private bool showSuffix = true;
-        private bool enableSmoothing = true;
-        private float lerpingWPM = 0f;
-        private float currentWPM = 0f;
-
         public const int MOVING_AVERAGE = 5;
 
         // Averaging periods offered in the context menu, in seconds.
         private static readonly int[] AVERAGING_PERIODS = new int[] { 5, 30, 60, 5 * 60, 30 * 60 };
 
-        // Average length of a word, used for the WPM definition and to estimate
-        // how much a word-delete removes when the typed text is unknown.
-        public const int AVERAGE_WORD_LENGTH = 5;
-        private const int MAX_TYPED_BUFFER = 256;
+        // Text sizes offered in the context menu, in points.
+        private static readonly string[] SIZE_NAMES = new string[] { "Small", "Medium", "Large", "Extra large" };
+        private static readonly float[] SIZE_POINTS = new float[] { 24f, 36f, 54f, 72f };
+        public const int DEFAULT_SIZE_INDEX = 1;
 
-        // Whether each recently typed character was whitespace (true) or not (false).
-        // Only this flag is kept, never the character itself. It lets Ctrl+Backspace
-        // subtract the length of the word that was actually deleted.
-        private readonly List<bool> typedBuffer = new List<bool>();
+        private readonly TypingCounter counter = new TypingCounter();
+        private int[] characterHistory;     // net characters typed in each of the last seconds
+        private int[] wordHistory;          // net words finished in each of the last seconds
+        private int elapsedSeconds = 0;
 
-        // Keys that move the caret: what Ctrl+Backspace would delete is no longer known.
-        public static readonly Keys[] CURSOR_KEYS = new Keys[] {
-            Keys.Escape, Keys.Tab, Keys.Home, Keys.End, Keys.PageUp, Keys.PageDown,
-            Keys.Left, Keys.Right, Keys.Up, Keys.Down
-        };
+        private AppSettings settings;
+        private bool settingsReady = false;
+        private int averagingSeconds = MOVING_AVERAGE;
+        private int themeIndex = 0;
+        private int sizeIndex = DEFAULT_SIZE_INDEX;
+        private bool countWords = false;
+        private bool showSuffix = true;
+        private bool enableSmoothing = true;
 
-        // Keys that do not produce text and are therefore not counted.
-        public static readonly Keys[] IGNORED_KEYS = new Keys[] {
-            Keys.ShiftKey, Keys.LShiftKey, Keys.RShiftKey,
-            Keys.Shift, Keys.Alt, Keys.Control, Keys.ControlKey, Keys.RControlKey, Keys.LControlKey,
-            Keys.CapsLock, Keys.LWin, Keys.RWin, Keys.Menu, Keys.LMenu, Keys.RMenu,
-            Keys.Insert, Keys.NumLock, Keys.Scroll, Keys.PrintScreen, Keys.Pause, Keys.Apps
-        };
+        private ToolStripMenuItem moveToolStripMenuItem;
+        private Font createdFont;
+        private Point dragStart;
+        private float lerpingWPM = 0f;
+        private float currentWPM = 0f;
 
         public FormWPM()
         {
@@ -60,20 +43,28 @@ namespace LiveWPM
             settings = AppSettings.Load();
             showSuffix = settings.ShowSuffix;
             enableSmoothing = settings.EnableSmoothing;
+            countWords = settings.CountWords;
             if (AVERAGING_PERIODS.Contains(settings.AveragingSeconds))
                 averagingSeconds = settings.AveragingSeconds;
-            RestoreLocation();
+            if (settings.ThemeIndex >= 0 && settings.ThemeIndex < DisplayTheme.All.Length)
+                themeIndex = settings.ThemeIndex;
+            if (settings.SizeIndex >= 0 && settings.SizeIndex < SIZE_POINTS.Length)
+                sizeIndex = settings.SizeIndex;
 
             FormClosing += FormWPM_FormClosing;
             showWPMSuffixToolStripMenuItem.Checked = showSuffix;
             enableSmoothingToolStripMenuItem.Checked = enableSmoothing;
-            InitializeAveragingMenu();
-            InitializeMoveMenu();
+            BuildMenu();
+            ApplyAppearance();
+            RestoreLocation();
+
             labelWPM.MouseDown += labelWPM_MouseDown;
             labelWPM.MouseMove += labelWPM_MouseMove;
             labelWPM.MouseUp += labelWPM_MouseUp;
             settingsReady = true;
         }
+
+        // ---------------------------------------------------------------- settings
 
         /// <summary>Uses the saved position, unless that spot is no longer on any screen.</summary>
         private void RestoreLocation()
@@ -91,22 +82,43 @@ namespace LiveWPM
                 return;
             settings.Location = Location;
             settings.AveragingSeconds = averagingSeconds;
+            settings.ThemeIndex = themeIndex;
+            settings.SizeIndex = sizeIndex;
+            settings.CountWords = countWords;
             settings.ShowSuffix = showSuffix;
             settings.EnableSmoothing = enableSmoothing;
             settings.Save();
         }
 
-        private void InitializeMoveMenu()
+        // ---------------------------------------------------------------- menu
+
+        private void BuildMenu()
         {
             moveToolStripMenuItem = new ToolStripMenuItem("Move overlay") { CheckOnClick = true };
             moveToolStripMenuItem.CheckedChanged += moveToolStripMenuItem_CheckedChanged;
 
-            // Menu order: appearance and behaviour first, Exit last.
-            var averaging = contextMenuStrip1.Items[contextMenuStrip1.Items.Count - 1];
+            var themeMenu = CreateChoiceMenu("Theme",
+                DisplayTheme.All.Select(theme => theme.Name).ToArray(), themeIndex,
+                index => { themeIndex = index; ApplyAppearance(); SaveSettings(); });
+
+            var sizeMenu = CreateChoiceMenu("Text size", SIZE_NAMES, sizeIndex,
+                index => { sizeIndex = index; ApplyAppearance(); SaveSettings(); });
+
+            var averagingMenu = CreateChoiceMenu("Averaging period",
+                AVERAGING_PERIODS.Select(FormatPeriod).ToArray(), Array.IndexOf(AVERAGING_PERIODS, averagingSeconds),
+                index => SetAveragingPeriod(AVERAGING_PERIODS[index]));
+
+            var countMenu = CreateChoiceMenu("Count by",
+                new string[] { "Characters / 5 (standard)", "Words (separated by spaces)" }, countWords ? 1 : 0,
+                index => { countWords = index == 1; currentWPM = CalculateWPM(); SaveSettings(); });
+
             contextMenuStrip1.Items.Clear();
             contextMenuStrip1.Items.AddRange(new ToolStripItem[] {
                 moveToolStripMenuItem,
-                averaging,
+                themeMenu,
+                sizeMenu,
+                averagingMenu,
+                countMenu,
                 showWPMSuffixToolStripMenuItem,
                 enableSmoothingToolStripMenuItem,
                 toolStripSeparator1,
@@ -114,15 +126,23 @@ namespace LiveWPM
             });
         }
 
-        // While moving, the whole box is drawn and grabbable. Otherwise only the
-        // yellow text is solid and everything else is click-through.
-        private void moveToolStripMenuItem_CheckedChanged(object sender, EventArgs e)
+        /// <summary>Creates a submenu where exactly one entry is ticked at a time.</summary>
+        private static ToolStripMenuItem CreateChoiceMenu(string title, string[] labels, int selected, Action<int> onChosen)
         {
-            bool moving = moveToolStripMenuItem.Checked;
-            labelWPM.BackColor = moving ? Color.FromArgb(64, 64, 64) : Color.Black;
-            labelWPM.Cursor = moving ? Cursors.SizeAll : Cursors.Default;
-            if (!moving)
-                SaveSettings();
+            var parent = new ToolStripMenuItem(title);
+            for (int i = 0; i < labels.Length; i++)
+            {
+                int index = i;
+                var item = new ToolStripMenuItem(labels[i]) { Checked = i == selected };
+                item.Click += (sender, e) =>
+                {
+                    foreach (ToolStripMenuItem other in parent.DropDownItems)
+                        other.Checked = other == item;
+                    onChosen(index);
+                };
+                parent.DropDownItems.Add(item);
+            }
+            return parent;
         }
 
         private static string FormatPeriod(int seconds)
@@ -131,46 +151,71 @@ namespace LiveWPM
             return seconds / 60 == 1 ? "1 minute" : (seconds / 60) + " minutes";
         }
 
-        private void InitializeAveragingMenu()
+        // ---------------------------------------------------------------- appearance
+
+        /// <summary>Applies the current theme and text size, and fits the window around the text.</summary>
+        private void ApplyAppearance()
         {
-            var parent = new ToolStripMenuItem("Averaging period");
-            foreach (int seconds in AVERAGING_PERIODS)
-            {
-                var item = new ToolStripMenuItem(FormatPeriod(seconds)) { Tag = seconds, Checked = seconds == averagingSeconds };
-                item.Click += averagingPeriodItem_Click;
-                parent.DropDownItems.Add(item);
-            }
-            contextMenuStrip1.Items.Add(parent);
+            DisplayTheme theme = DisplayTheme.All[themeIndex];
+            bool moving = moveToolStripMenuItem.Checked;
+
+            // Without a box the background is the transparency key colour (black), so only the
+            // text is solid. While moving, a grey box is shown so the whole window can be grabbed.
+            labelWPM.ForeColor = theme.TextColor;
+            labelWPM.BackColor = theme.BoxColor ?? (moving ? Color.FromArgb(64, 64, 64) : Color.Black);
+            labelWPM.OutlineRatio = theme.BoxColor.HasValue ? 0f : theme.OutlineRatio;
+            labelWPM.ShowFrame = moving;
+            labelWPM.Cursor = moving ? Cursors.SizeAll : Cursors.Default;
+
+            Font previous = createdFont;
+            createdFont = new Font(labelWPM.Font.FontFamily, SIZE_POINTS[sizeIndex], FontStyle.Regular, GraphicsUnit.Point);
+            labelWPM.Font = createdFont;
+            if (previous != null)
+                previous.Dispose();
+
+            FitToText(FormatValue(lerpingWPM));
+            labelWPM.Invalidate();
         }
 
-        private void averagingPeriodItem_Click(object sender, EventArgs e)
+        private string FormatValue(float wpm)
         {
-            var clicked = (ToolStripMenuItem)sender;
-            foreach (ToolStripMenuItem item in ((ToolStripMenuItem)clicked.OwnerItem).DropDownItems)
-                item.Checked = item == clicked;
-            SetAveragingPeriod((int)clicked.Tag);
+            return $"{Math.Round(wpm)}" + (showSuffix ? " WPM" : "");
         }
 
-        /// <summary>Resizes the history window, keeping the most recent seconds.</summary>
-        private void SetAveragingPeriod(int seconds)
+        /// <summary>Sizes the window around the given text.</summary>
+        private void FitToText(string value)
         {
-            averagingSeconds = seconds;
-            var resized = new int[seconds];
-            int keep = Math.Min(seconds, history.Length);
-            Array.Copy(history, history.Length - keep, resized, seconds - keep, keep);
-            history = resized;
-            currentWPM = CalculateWPM();
-            SaveSettings();
+            Size text = TextRenderer.MeasureText(value, labelWPM.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPadding);
+
+            float em;
+            using (Graphics g = CreateGraphics())
+                em = g.DpiY * labelWPM.Font.SizeInPoints / 72f;
+
+            int padding = (int)Math.Round(em * 0.3f);
+            int outline = (int)Math.Ceiling(em * labelWPM.OutlineRatio);
+            labelWPM.Padding = new Padding(padding, 0, padding, 0);
+            ClientSize = new Size(
+                (int)(text.Width * 1.04f) + 2 * (padding + outline),
+                text.Height + padding + 2 * outline);
         }
 
-        // The overlay is a small transparent window: drag the text to move it (also across monitors).
-        private void labelWPM_MouseDown(object sender, System.Windows.Forms.MouseEventArgs e)
+        private void moveToolStripMenuItem_CheckedChanged(object sender, EventArgs e)
+        {
+            ApplyAppearance();
+            if (!moveToolStripMenuItem.Checked)
+                SaveSettings();
+        }
+
+        // ---------------------------------------------------------------- dragging
+
+        // The overlay is a small window: drag it to move it (also across monitors).
+        private void labelWPM_MouseDown(object sender, MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Left)
                 dragStart = Control.MousePosition;
         }
 
-        private void labelWPM_MouseMove(object sender, System.Windows.Forms.MouseEventArgs e)
+        private void labelWPM_MouseMove(object sender, MouseEventArgs e)
         {
             if (e.Button != MouseButtons.Left)
                 return;
@@ -179,11 +224,13 @@ namespace LiveWPM
             dragStart = now;
         }
 
-        private void labelWPM_MouseUp(object sender, System.Windows.Forms.MouseEventArgs e)
+        private void labelWPM_MouseUp(object sender, MouseEventArgs e)
         {
             if (e.Button == MouseButtons.Left)
                 SaveSettings();
         }
+
+        // ---------------------------------------------------------------- counting
 
         private void FormWPM_FormClosing(object sender, FormClosingEventArgs e)
         {
@@ -193,80 +240,40 @@ namespace LiveWPM
 
         private void FormWPM_Load(object sender, EventArgs e)
         {
-            history = new int[averagingSeconds];
+            characterHistory = new int[averagingSeconds];
+            wordHistory = new int[averagingSeconds];
             WindowsKeyboardHook.OnGlobalKey += WindowsKeyboardHook_OnGlobalKey;
         }
 
         private void WindowsKeyboardHook_OnGlobalKey(Keys key)
         {
-            if (CURSOR_KEYS.Contains(key))
-            {
-                typedBuffer.Clear();
-                return;
-            }
-            if (IGNORED_KEYS.Contains(key))
-                return;
-
-            // Ctrl+<key> is a shortcut, not typing. Alt as well means AltGr (e.g. @ or €), which is typing.
-            bool shortcut = WindowsKeyboardHook.IsKeyDown(Keys.ControlKey) && !WindowsKeyboardHook.IsKeyDown(Keys.Menu);
-
-            if (key == Keys.Back)
-            {
-                currentKeyPresses -= shortcut ? DeleteWordBackwards() : DeleteCharBackwards();
-            }
-            else if (key == Keys.Delete)
-            {
-                // Deletes ahead of the caret, so the typed buffer behind it is unaffected.
-                currentKeyPresses -= shortcut ? AVERAGE_WORD_LENGTH : 1;
-            }
-            else if (shortcut)
-            {
-                // Ctrl+V, Ctrl+Z, ... may change the text in unknown ways.
-                typedBuffer.Clear();
-            }
-            else
-            {
-                currentKeyPresses++;
-                typedBuffer.Add(key == Keys.Space || key == Keys.Enter);
-                if (typedBuffer.Count > MAX_TYPED_BUFFER)
-                    typedBuffer.RemoveAt(0);
-            }
+            counter.KeyPressed(key,
+                WindowsKeyboardHook.IsKeyDown(Keys.ControlKey),
+                WindowsKeyboardHook.IsKeyDown(Keys.Menu),
+                WindowsKeyboardHook.IsKeyDown(Keys.LWin) || WindowsKeyboardHook.IsKeyDown(Keys.RWin));
         }
 
-        /// <summary>Returns how many characters a Backspace removes.</summary>
-        private int DeleteCharBackwards()
+        /// <summary>Resizes the history window, keeping the most recent seconds.</summary>
+        private void SetAveragingPeriod(int seconds)
         {
-            if (typedBuffer.Count > 0)
-                typedBuffer.RemoveAt(typedBuffer.Count - 1);
-            return 1;
+            averagingSeconds = seconds;
+            characterHistory = ResizeHistory(characterHistory, seconds);
+            wordHistory = ResizeHistory(wordHistory, seconds);
+            currentWPM = CalculateWPM();
+            SaveSettings();
         }
 
-        /// <summary>
-        /// Returns how many characters Ctrl+Backspace removes: any whitespace before the caret
-        /// plus the word before it. Falls back to an average word if nothing is known.
-        /// </summary>
-        private int DeleteWordBackwards()
+        private static int[] ResizeHistory(int[] history, int length)
         {
-            if (typedBuffer.Count == 0)
-                return AVERAGE_WORD_LENGTH;
-
-            int removed = 0;
-            while (typedBuffer.Count > 0 && typedBuffer[typedBuffer.Count - 1])
-            {
-                typedBuffer.RemoveAt(typedBuffer.Count - 1);
-                removed++;
-            }
-            while (typedBuffer.Count > 0 && !typedBuffer[typedBuffer.Count - 1])
-            {
-                typedBuffer.RemoveAt(typedBuffer.Count - 1);
-                removed++;
-            }
-            return removed;
+            var resized = new int[length];
+            int keep = Math.Min(length, history.Length);
+            Array.Copy(history, history.Length - keep, resized, length - keep, keep);
+            return resized;
         }
 
-        private void ShiftHistory(int lastValue)
+        private static void ShiftHistory(int[] history, int lastValue)
         {
-            for(int i = 0; i < history.Length - 1; i++)
+            for (int i = 0; i < history.Length - 1; i++)
                 history[i] = history[i + 1];
 
             history[history.Length - 1] = lastValue;
@@ -274,36 +281,49 @@ namespace LiveWPM
 
         private float CalculateWPM()
         {
-            // Net characters typed (corrections subtracted) over the period actually covered so far.
-            int covered = Math.Min(history.Length, elapsedSeconds);
+            // Net amount typed (deletions subtracted) over the period actually covered so far.
+            int covered = Math.Min(characterHistory.Length, elapsedSeconds);
             if (covered == 0)
                 return 0f;
 
-            int characters = 0;
+            int[] history = countWords ? wordHistory : characterHistory;
+            int total = 0;
             for (int i = history.Length - covered; i < history.Length; i++)
-                characters += history[i];
+                total += history[i];
 
-            return Math.Max(0f, characters / 5f * 60f / covered);
+            float words = countWords ? total : total / (float)TypingCounter.AVERAGE_WORD_LENGTH;
+            return Math.Max(0f, words * 60f / covered);
         }
 
         private void updateTimer_Tick(object sender, EventArgs e)
         {
-            ShiftHistory(currentKeyPresses);
-            currentKeyPresses = 0;
+            int characters, words;
+            counter.Take(out characters, out words);
+            ShiftHistory(characterHistory, characters);
+            ShiftHistory(wordHistory, words);
             if (elapsedSeconds < int.MaxValue)
                 elapsedSeconds++;
             currentWPM = CalculateWPM();
         }
 
+        // ---------------------------------------------------------------- other menu items
+
         private void exitToolStripMenuItem_Click(object sender, EventArgs e)
         {
             Close();
-            //Environment.Exit(0);
         }
 
         private void showWPMSuffixToolStripMenuItem_CheckedChanged(object sender, EventArgs e)
         {
             showSuffix = showWPMSuffixToolStripMenuItem.Checked;
+            if (settingsReady)
+                FitToText(FormatValue(lerpingWPM));
+            SaveSettings();
+        }
+
+        private void enableSmoothingToolStripMenuItem_Click(object sender, EventArgs e)
+        {
+            enableSmoothing = enableSmoothingToolStripMenuItem.Checked;
             SaveSettings();
         }
 
@@ -323,13 +343,12 @@ namespace LiveWPM
                 lerpingWPM = currentWPM;
             }
 
-            labelWPM.Text = $"{Math.Round(lerpingWPM)}" + (showSuffix ? " WPM" : "");
-        }
-
-        private void enableSmoothingToolStripMenuItem_Click(object sender, EventArgs e)
-        {
-            enableSmoothing = enableSmoothingToolStripMenuItem.Checked;
-            SaveSettings();
+            string value = FormatValue(lerpingWPM);
+            if (value != labelWPM.Text)
+            {
+                labelWPM.Text = value;
+                FitToText(value);
+            }
         }
     }
 }
