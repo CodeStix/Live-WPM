@@ -55,7 +55,7 @@ namespace LiveWPM
             if (nCode >= 0 && wParam == (IntPtr)WM_KEYDOWN)
             {
                 int vkCode = Marshal.ReadInt32(lParam);
-                OnGlobalKey.Invoke((Keys)vkCode);
+                OnGlobalKey?.Invoke((Keys)vkCode);
             }
 
             return CallNextHookEx(hookPtr, nCode, wParam, lParam);

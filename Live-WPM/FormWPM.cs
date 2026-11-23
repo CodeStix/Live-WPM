@@ -15,16 +15,30 @@ namespace LiveWPM
     {
         private int[] history;
         private int currentKeyPresses = 0;
+        private int elapsedSeconds = 0;
+        private Point dragStart;
         private bool showSuffix = true;
         private bool enableSmoothing = true;
         private float lerpingWPM = 0f;
         private float currentWPM = 0f;
 
         public const int MOVING_AVERAGE = 5;
-        public static readonly Keys[] IGNORED_KEYS = new Keys[] { 
-            Keys.Back, Keys.ShiftKey, Keys.LShiftKey, Keys.RShiftKey,
+
+        // Averaging periods offered in the context menu, in seconds.
+        private static readonly int[] AVERAGING_PERIODS = new int[] { 5, 30, 60, 5 * 60, 30 * 60 };
+
+        // Keys that remove a character: they subtract from the count so that
+        // text that is typed and then deleted does not inflate the WPM.
+        public static readonly Keys[] CORRECTION_KEYS = new Keys[] { Keys.Back, Keys.Delete };
+
+        // Keys that do not produce text and are therefore not counted.
+        public static readonly Keys[] IGNORED_KEYS = new Keys[] {
+            Keys.ShiftKey, Keys.LShiftKey, Keys.RShiftKey,
             Keys.Shift, Keys.Alt, Keys.Control, Keys.ControlKey, Keys.RControlKey, Keys.LControlKey, 
-            Keys.CapsLock, Keys.LWin, Keys.RWin
+            Keys.CapsLock, Keys.LWin, Keys.RWin, Keys.Menu, Keys.LMenu, Keys.RMenu,
+            Keys.Escape, Keys.Tab, Keys.Insert, Keys.Home, Keys.End, Keys.PageUp, Keys.PageDown,
+            Keys.Left, Keys.Right, Keys.Up, Keys.Down, Keys.NumLock, Keys.Scroll, Keys.PrintScreen,
+            Keys.Pause, Keys.Apps
         };
 
         public FormWPM()
@@ -33,6 +47,61 @@ namespace LiveWPM
             FormClosing += FormWPM_FormClosing;
             showWPMSuffixToolStripMenuItem.Checked = showSuffix;
             enableSmoothingToolStripMenuItem.Checked = enableSmoothing;
+            InitializeAveragingMenu();
+            labelWPM.MouseDown += labelWPM_MouseDown;
+            labelWPM.MouseMove += labelWPM_MouseMove;
+        }
+
+        private static string FormatPeriod(int seconds)
+        {
+            if (seconds < 60) return seconds + " seconds";
+            return seconds / 60 == 1 ? "1 minute" : (seconds / 60) + " minutes";
+        }
+
+        private void InitializeAveragingMenu()
+        {
+            var parent = new ToolStripMenuItem("Averaging period");
+            foreach (int seconds in AVERAGING_PERIODS)
+            {
+                var item = new ToolStripMenuItem(FormatPeriod(seconds)) { Tag = seconds, Checked = seconds == MOVING_AVERAGE };
+                item.Click += averagingPeriodItem_Click;
+                parent.DropDownItems.Add(item);
+            }
+            contextMenuStrip1.Items.Add(parent);
+        }
+
+        private void averagingPeriodItem_Click(object sender, EventArgs e)
+        {
+            var clicked = (ToolStripMenuItem)sender;
+            foreach (ToolStripMenuItem item in ((ToolStripMenuItem)clicked.OwnerItem).DropDownItems)
+                item.Checked = item == clicked;
+            SetAveragingPeriod((int)clicked.Tag);
+        }
+
+        /// <summary>Resizes the history window, keeping the most recent seconds.</summary>
+        private void SetAveragingPeriod(int seconds)
+        {
+            var resized = new int[seconds];
+            int keep = Math.Min(seconds, history.Length);
+            Array.Copy(history, history.Length - keep, resized, seconds - keep, keep);
+            history = resized;
+            currentWPM = CalculateWPM();
+        }
+
+        // The overlay is a small transparent window: drag the text to move it (also across monitors).
+        private void labelWPM_MouseDown(object sender, System.Windows.Forms.MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+                dragStart = Control.MousePosition;
+        }
+
+        private void labelWPM_MouseMove(object sender, System.Windows.Forms.MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+                return;
+            Point now = Control.MousePosition;
+            Location = new Point(Location.X + now.X - dragStart.X, Location.Y + now.Y - dragStart.Y);
+            dragStart = now;
         }
 
         private void FormWPM_FormClosing(object sender, FormClosingEventArgs e)
@@ -48,9 +117,12 @@ namespace LiveWPM
 
         private void WindowsKeyboardHook_OnGlobalKey(Keys obj)
         {
-            if (IGNORED_KEYS.Contains(obj)) 
+            if (IGNORED_KEYS.Contains(obj))
                 return;
-            currentKeyPresses++;
+            if (CORRECTION_KEYS.Contains(obj))
+                currentKeyPresses--;
+            else
+                currentKeyPresses++;
         }
 
         private void ShiftHistory(int lastValue)
@@ -63,18 +135,24 @@ namespace LiveWPM
 
         private float CalculateWPM()
         {
-            float wpm = 0;
-            for(int i = 0; i < history.Length; i++)
-            {
-                wpm += history[i] / 5f * 60f;
-            }
-            return wpm / history.Length;
+            // Net characters typed (corrections subtracted) over the period actually covered so far.
+            int covered = Math.Min(history.Length, elapsedSeconds);
+            if (covered == 0)
+                return 0f;
+
+            int characters = 0;
+            for (int i = history.Length - covered; i < history.Length; i++)
+                characters += history[i];
+
+            return Math.Max(0f, characters / 5f * 60f / covered);
         }
 
         private void updateTimer_Tick(object sender, EventArgs e)
         {
             ShiftHistory(currentKeyPresses);
             currentKeyPresses = 0;
+            if (elapsedSeconds < int.MaxValue)
+                elapsedSeconds++;
             currentWPM = CalculateWPM();
         }
 

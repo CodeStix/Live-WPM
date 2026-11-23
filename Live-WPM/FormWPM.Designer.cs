@@ -48,7 +48,7 @@
             this.labelWPM.ForeColor = System.Drawing.Color.Yellow;
             this.labelWPM.Location = new System.Drawing.Point(0, 0);
             this.labelWPM.Name = "labelWPM";
-            this.labelWPM.Size = new System.Drawing.Size(609, 144);
+            this.labelWPM.Size = new System.Drawing.Size(320, 90);
             this.labelWPM.TabIndex = 0;
             // 
             // contextMenuStrip1
@@ -106,7 +106,7 @@
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.BackColor = System.Drawing.Color.Black;
-            this.ClientSize = new System.Drawing.Size(609, 144);
+            this.ClientSize = new System.Drawing.Size(320, 90);
             this.Controls.Add(this.labelWPM);
             this.FormBorderStyle = System.Windows.Forms.FormBorderStyle.None;
             this.Name = "FormWPM";
@@ -115,7 +115,8 @@
             this.Text = "Form1";
             this.TopMost = true;
             this.TransparencyKey = System.Drawing.Color.Black;
-            this.WindowState = System.Windows.Forms.FormWindowState.Maximized;
+            this.StartPosition = System.Windows.Forms.FormStartPosition.Manual;
+            this.Location = new System.Drawing.Point(0, 0);
             this.Load += new System.EventHandler(this.FormWPM_Load);
             this.contextMenuStrip1.ResumeLayout(false);
             this.ResumeLayout(false);
