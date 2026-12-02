@@ -50,6 +50,10 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="AppSettings.cs" />
+    <Compile Include="DisplayTheme.cs" />
+    <Compile Include="OverlayLabel.cs" />
+    <Compile Include="TypingCounter.cs" />
     <Compile Include="FormWPM.cs">
       <SubType>Form</SubType>
     </Compile>
